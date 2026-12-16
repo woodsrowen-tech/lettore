@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<!-- Lettore di pacchetti cifrati. Solo codice: il contenuto arriva cifrato e si apre nel dispositivo con la chiave del QR
+     (dopo «#»: non va mai ai server). Nome e icona per la schermata Home vengono dal pacchetto (lettore.js, vesti). -->
+<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Lettore">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#182026">
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Lettore</title>
+<style>
+html,body{margin:0;height:100%;background:#182026;color:#F6F3EC;font:17px/1.45 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;-webkit-text-size-adjust:100%}
+body{display:flex;align-items:center;justify-content:center;padding:env(safe-area-inset-top) 24px env(safe-area-inset-bottom)}
+main{max-width:560px;width:100%;text-align:center}
+h1{font-size:26px;font-weight:600;margin:0 0 12px}
+p{margin:0 0 12px;color:#d9d4c8}
+ol{text-align:left;margin:16px 0;padding-left:1.3em;color:#d9d4c8}
+li{margin:0 0 8px}
+b{color:#F6F3EC}
+small{display:block;margin-top:18px;color:#8b949b;font-size:13px}
+.anello{width:42px;height:42px;margin:0 auto 22px;border:3px solid rgba(246,243,236,.18);border-top-color:#C59B48;border-radius:50%;animation:gira 1s linear infinite}
+@keyframes gira{to{transform:rotate(360deg)}}
+textarea{box-sizing:border-box;width:100%;height:84px;margin:10px 0;padding:10px;border-radius:10px;border:1px solid #5E839C;background:#0f161b;color:#F6F3EC;font:14px/1.3 ui-monospace,Menlo,monospace}
+button{font:inherit;font-weight:600;padding:12px 22px;border:0;border-radius:12px;background:#C59B48;color:#182026}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main id="schermo" aria-live="polite">
+ <div class="anello" id="anello"></div>
+ <h1 id="titolo">Un momento…</h1>
+ <div id="testo"></div>
+ <form id="incolla" hidden>
+  <textarea id="link" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Incolla qui il link del QR"></textarea>
+  <button type="submit">Usa questo link</button>
+ </form>
+ <small id="nota"></small>
+</main>
+<script src="lettore-comune.js"></script>
+<script src="lettore.js"></script>
+</body>
+</html>
