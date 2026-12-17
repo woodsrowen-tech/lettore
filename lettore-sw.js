@@ -9,7 +9,12 @@
      Il primo controllo dopo l'apertura della pagina non cambia mai versione: fissa il punto di partenza della pagina.
      Quali pagine l'hanno già fatto sta nello stato (IndexedDB), non nella memoria del worker, che il browser spegne
      fra due controlli (giro).
-   - Il codice del lettore (index.html, lettore.js, lettore-comune.js): prima la rete (5 s), poi la copia.
+   - Quando si apre la pagina del catalogo (navigazione) un pacchetto già pronto entra subito in uso: la pagina parte da zero.
+   - Alla pagina del catalogo si aggiungono lettore-comune.js e lettore-pannello.js: pannello nascosto (tocco lungo sul
+     marchio in alto) e guardia, che aggiorna dalla pagina se il service worker non ci riesce. Su Safari un iPad con l'app della
+     Home è rimasto fermo per ore con il gist già avanti (17/12): il primo pacchetto, scaricato dalla pagina, arrivava;
+     gli altri, lasciati al service worker, no.
+   - Il codice del lettore (index.html, lettore.js, lettore-comune.js, lettore-pannello.js): prima la rete (5 s), poi la copia.
    - Il vecchio sfoglia-sw.js del catalogo prova a registrarsi in «catalogo/», ma su questo sito non esiste: niente. */
 'use strict';
 importScripts('lettore-comune.js');
@@ -17,7 +22,8 @@ const L = self.Lettore;
 const RITMO_MS = 90 * 1000;     // la pagina controlla ogni 120 s: ogni suo controllo guarda versione.txt
 const ATTESA_MS = 20 * 1000;    // quanto può aspettare un controllo della pagina mentre arriva un pacchetto nuovo
 const CODICE = 'lettore-codice';
-const FILE_CODICE = ['', 'lettore.js', 'lettore-comune.js'];   // '' = index.html
+const FILE_CODICE = ['', 'lettore.js', 'lettore-comune.js', 'lettore-pannello.js'];   // '' = index.html
+const AGGIUNTA = '<script defer src="../lettore-comune.js"></script><script defer src="../lettore-pannello.js"></script>';
 
 const vuoto = (stato, testo) => new Response(testo || '', {status: stato, headers: {'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store'}});
 /* Per le pagine intere (app della Home, senza tasto Ricarica): mai una schermata ferma, si riprova da soli. */
@@ -28,6 +34,9 @@ const riprova = () => new Response('<!DOCTYPE html><html lang="it"><meta charset
   '<p>Manca la rete.<br>Riprovo da solo tra 15 secondi.</p></body></html>',
   {status: 503, headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store'}});
 const pausa = ms => new Promise(ok => setTimeout(ok, ms));
+// prove sul PC (?senzasw=1 del lettore, solo localhost): il service worker non scarica e non cambia versione ai
+// controlli della pagina, come sull'iPad del 17/12. Così si prova la guardia del catalogo.
+const finto = s => L.locale() && s.provaSenzaSw;
 async function ritmo() {   // sul PC, per le prove, la pagina del lettore può accorciarlo (?ritmo=secondi)
   const s = await L.stato();
   return L.locale() && s.ritmo > 0 ? s.ritmo * 1000 : RITMO_MS;
@@ -59,18 +68,33 @@ async function catalogo(e, nome) {
   if (!L.TENERE.test(nome)) return vuoto(404, 'non c\'è');
   let s = await L.stato();
   if (nome === 'catalogo.json' && r.cache === 'reload') s = await giro(e, s);
-  else if (pagina) e.waitUntil(L.cambia(x => { x.pagina = Date.now(); }).then(ritmo).then(L.controllaSeDovuto).catch(() => {}));
+  else if (pagina) {
+    // la pagina riparte da zero: se c'è un pacchetto pronto, si usa subito quello
+    if (s.pronta > s.versione) s = (await L.attivaPronta(true).catch(() => null)) || s;
+    e.waitUntil(L.cambia(x => { x.pagina = Date.now(); }).then(ritmo).then(m => (finto(s) ? null : L.controllaSeDovuto(m, 'service worker'))).catch(() => {}));
+  }
   let x = s.versione ? await L.prendi(nome, s.versione) : null;
   if (!x && s.versione) {   // la versione è appena cambiata e il cassetto vecchio non c'è più: si prova quella nuova
     const n = await L.stato();
     if (n.versione && n.versione !== s.versione) { s = n; x = await L.prendi(nome, n.versione); }
   }
+  // la pagina aperta può chiedere un file della versione di prima (per esempio una foto tolta) finché non si ricarica
+  if (!x && !pagina && s.prima && s.prima !== s.versione) x = await L.prendi(nome, s.prima);
   if (!x) {
     // niente catalogo (primo avvio, o memoria svuotata dal sistema): la pagina va al lettore, che lo riscarica
     if (pagina) return Response.redirect(L.base(), 302);
     return vuoto(s.versione ? 404 : 503);
   }
-  return r.method === 'HEAD' ? new Response(null, {status: 200, headers: x.headers}) : x;
+  if (r.method === 'HEAD') return new Response(null, {status: 200, headers: x.headers});
+  return nome === L.PAGINA ? conPannello(x) : x;
+}
+
+/* La pagina del catalogo con in fondo gli script del lettore (sempre uguale: la pagina confronta la sua firma). */
+async function conPannello(x) {
+  const t = await x.text(), i = t.lastIndexOf('</body>');
+  const h = new Headers(x.headers);
+  h.delete('Content-Length'); h.delete('ETag');
+  return new Response(i >= 0 ? t.slice(0, i) + AGGIUNTA + t.slice(i) : t + AGGIUNTA, {status: 200, headers: h});
 }
 
 /* Un controllo della pagina (catalogo.json con cache «reload»): l'unico momento in cui il pacchetto in uso cambia.
@@ -83,15 +107,17 @@ async function giro(e, s) {
   try {
     const vive = id ? new Set((await self.clients.matchAll({type: 'window', includeUncontrolled: true})).map(c => c.id)) : null;
     await L.cambia(x => {
+      x.giro = Date.now();
       if (!id) { primo = Date.now() - (x.pagina || 0) < 60000; return; }   // senza clientId: un minuto dall'apertura
       const prima = Array.isArray(x.visti) ? x.visti : [];
       primo = !prima.includes(id);
       x.visti = prima.filter(v => v !== id && vive.has(v)).concat(id);   // le pagine chiuse si tolgono
     });
   } catch (err) {}
+  if (finto(s)) return s;
   // un pacchetto già pronto entra subito, senza aspettare la rete (se la rete è appesa, il lucchetto resta occupato)
   if (!primo) s = (await L.attivaPronta(true).catch(() => null)) || s;
-  const lavoro = ritmo().then(L.controllaSeDovuto).catch(() => null);
+  const lavoro = ritmo().then(m => L.controllaSeDovuto(m, 'service worker')).catch(() => null);
   e.waitUntil(lavoro);
   if (primo) return s;
   await Promise.race([lavoro, pausa(ATTESA_MS)]);

@@ -8,10 +8,14 @@
      aperto si lascia andare subito.
    - Ogni versione sta in un cassetto di Cache Storage («lettore-catalogo-v<N>»): il service worker serve i file da lì
      sotto «catalogo/». Un pacchetto nuovo si prepara in un cassetto a parte («pronta») e diventa quello in uso
-     («versione») solo quando lo decide il service worker (lettore-sw.js, funzione giro). */
+     («versione») a un controllo della pagina (lettore-sw.js, funzione giro), quando si apre l'app, oppure, se il
+     service worker non ci riesce (Safari, 17/12), dalla guardia nella pagina del catalogo (lettore-pannello.js).
+   - Ogni controllo lascia nello stato (IndexedDB) chi l'ha fatto, quando e com'è andato: lo mostra il pannello
+     nascosto del catalogo (tocco lungo sul marchio in alto). */
 'use strict';
 (function (G) {
 const L = G.Lettore = {};
+L.CODICE = '17/12 c';                  // versione di questo codice, si vede nel pannello
 
 L.TENERE = /^(?:sfoglia\.html|sfoglia-icona\.png|catalogo\.json|immagini\.js|(?:foto|caratteri)\/[A-Za-z0-9][A-Za-z0-9._-]{0,120})$/;
 L.SERVONO = ['sfoglia.html', 'catalogo.json'];
@@ -26,7 +30,10 @@ const TIPI = {html: 'text/html; charset=utf-8', json: 'application/json; charset
   svg: 'image/svg+xml', woff2: 'font/woff2', woff: 'font/woff'};
 
 L.locale = () => ['localhost', '127.0.0.1', '[::1]'].includes(G.location.hostname);
-L.base = () => (G.registration ? G.registration.scope : new URL('./', G.location.href).href);
+// la cartella del lettore: nel service worker è la sua portata; nelle pagine è dove sta questo file (anche quando lo
+// carica la pagina del catalogo, che sta in «catalogo/»)
+const QUI = G.document && G.document.currentScript && G.document.currentScript.src;
+L.base = () => (G.registration ? G.registration.scope : new URL('./', QUI || G.location.href).href);
 L.indirizzo = nome => L.base() + 'catalogo/' + nome;
 
 /* ---------- IndexedDB: «chiave» (CryptoKey non estraibile), «sorgente» (indirizzo dei pacchetti), «stato» ---------- */
@@ -59,6 +66,8 @@ async function idb(modo, fn, ancora = true) {
 L.leggi = k => idb('readonly', (s, fine) => { const r = s.get(k); r.onsuccess = () => fine(r.result); });
 L.scrivi = (k, v) => idb('readwrite', s => { s.put(v, k); });
 const VUOTO = {versione: 0, pronta: 0, controllo: 0, esito: '', quando: 0};
+// altri campi: ok (l'ultimo controllo è andato bene), chi (chi l'ha fatto), prontaDa, attivata, giro (ultimo controllo
+// della pagina visto dal service worker), scarico (pacchetto che si sta scaricando e da quando), visti, pagina, ritmo
 L.stato = async () => Object.assign({}, VUOTO, await L.leggi('stato'));
 L.cambia = f => idb('readwrite', (s, fine) => {   // leggi-cambia-scrivi in una sola transazione
   const r = s.get('stato');
@@ -114,11 +123,21 @@ L.chiave = async () => {
 };
 L.haAccesso = async () => !!((await L.leggi('sorgente')) && (await L.leggi('chiave')));
 
-/* ---------- lucchetto: un solo lavoro sui cassetti alla volta, fra pagina e service worker ---------- */
+/* ---------- lucchetto: un solo lavoro sui cassetti alla volta, fra pagina e service worker ----------
+   libero: se è occupato non aspetta (→ null). aspetta: dopo tanti ms lo prende lo stesso (un service worker spento a
+   metà lavoro potrebbe non averlo lasciato). */
 let coda = Promise.resolve();
-function conLucchetto(fn, soloSeLibero) {
-  const nl = G.navigator && G.navigator.locks;
-  if (nl) return nl.request('lettore-catalogo', soloSeLibero ? {ifAvailable: true} : {}, l => (l ? fn() : null));
+function conLucchetto(fn, {libero = false, aspetta = 0} = {}) {
+  const nl = G.navigator && G.navigator.locks, NOME = 'lettore-catalogo';
+  if (nl && libero) return nl.request(NOME, {ifAvailable: true}, l => (l ? fn() : null));
+  if (nl && aspetta) {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), aspetta);
+    return nl.request(NOME, {signal: ac.signal}, () => { clearTimeout(t); return fn(); }).catch(e => {
+      if (ac.signal.aborted && e && e.name === 'AbortError') return nl.request(NOME, {steal: true}, fn);
+      throw e;
+    });
+  }
+  if (nl) return nl.request(NOME, fn);
   const giro = coda.then(fn, fn);
   coda = giro.catch(() => {});
   return giro;
@@ -202,6 +221,8 @@ async function estrai(z) {
 
 const nomeCassetto = v => L.PREFISSO + v;
 async function scriviCassetto(v, file) {
+  // mai riscrivere il cassetto in uso (due controlli insieme dopo un lucchetto preso con steal)
+  if ((await L.stato()).versione === v) throw new Error('il cassetto ' + v + ' è in uso');
   await pulisci();                           // prima si fa spazio: via i cassetti che non servono più
   await G.caches.delete(nomeCassetto(v));
   try {
@@ -227,18 +248,24 @@ L.cassettoIntero = async v => {
 };
 L.prendi = (nome, v) => G.caches.match(L.indirizzo(nome), {cacheName: nomeCassetto(v)});
 async function pulisci() {
-  const s = await L.stato(), tieni = [nomeCassetto(s.versione), nomeCassetto(s.pronta)];
+  // si tiene anche la versione di prima: la pagina aperta la usa finché non si ricarica (foto tolte nella nuova)
+  const s = await L.stato(), tieni = [nomeCassetto(s.versione), nomeCassetto(s.pronta), nomeCassetto(s.prima)];
   for (const k of await G.caches.keys()) if (k.startsWith(L.PREFISSO) && !tieni.includes(k)) await G.caches.delete(k);
 }
 
-async function esito(testo, extra) {
-  await L.cambia(s => { s.esito = testo; s.quando = Date.now(); });
-  return Object.assign({esito: testo}, extra);
+async function esito(testo, extra, ok = false) {
+  await L.cambia(s => { s.esito = testo; s.quando = Date.now(); s.ok = ok; s.scarico = null; });
+  return Object.assign({esito: testo, ok}, extra);
 }
 
-/* Guarda versione.txt e, se c'è un numero più alto, prepara il pacchetto nel suo cassetto («pronta»). Non lo mette in uso. */
-L.controlla = () => conLucchetto(async () => {
-  await L.cambia(s => { s.controllo = Date.now(); });
+/* Guarda versione.txt e, se c'è un numero più alto, prepara il pacchetto nel suo cassetto («pronta»). Non lo mette in uso.
+   chi: chi controlla (si vede nel pannello). Un errore imprevisto finisce anche lui nello stato, non si perde. */
+L.controlla = (chi = '', opzioni = {}) => conLucchetto(async () => {
+  try { return await controlla(chi); }
+  catch (e) { return esito('errore: ' + ((e && (e.name + ' ' + e.message)) || e)); }
+}, opzioni);
+async function controlla(chi) {
+  await L.cambia(s => { s.controllo = Date.now(); s.chi = chi; });
   const sorgente = await L.leggi('sorgente'), chiave = await L.chiave();
   if (!sorgente || !chiave) return esito('manca la chiave', {senzaChiave: true});
   let m = {};
@@ -253,9 +280,10 @@ L.controlla = () => conLucchetto(async () => {
   const via = [];
   for (const x of [s.versione, s.pronta]) if (x && !await L.cassettoIntero(x)) via.push(x);
   if (via.length) s = await L.cambia(x => { if (via.includes(x.versione)) x.versione = 0; if (via.includes(x.pronta)) x.pronta = 0; });
-  if (v <= Math.max(s.versione, s.pronta)) return esito('nessuna novità');
+  if (v <= Math.max(s.versione, s.pronta)) return esito('nessuna novità', {v}, true);
   if (!/^[A-Za-z0-9._-]{1,80}$/.test(m.file || '') || !/^[0-9a-fA-F]{64}$/.test(m.sha256 || '')) return esito('versione.txt incompleto');
   let dati;
+  await L.cambia(x => { x.scarico = {v, da: Date.now()}; });   // se resta lì, lo scaricamento è stato interrotto
   try { dati = await scarica(sorgente + m.file + '?t=' + Date.now(), L.MAX_PACCHETTO, 180000); }
   catch (e) { if (e instanceof Errore) return esito(e.message + ' (pacchetto ' + v + ')'); throw e; }
   if (esa(await G.crypto.subtle.digest('SHA-256', dati)) !== m.sha256.toLowerCase()) return esito('pacchetto ' + v + ' non ancora completo, riprovo');
@@ -271,28 +299,30 @@ L.controlla = () => conLucchetto(async () => {
     const d = JSON.parse(new TextDecoder().decode(file.get('catalogo.json').dati));
     if (!d || !Array.isArray(d.prodotti)) throw new Error();
   } catch (e) { return esito('pacchetto ' + v + ': catalogo.json non valido, resta quello di prima'); }
+  const ancora = await L.stato();   // nel frattempo un altro controllo può averlo già preparato o messo in uso
+  if (v <= Math.max(ancora.versione, ancora.pronta)) return esito('nessuna novità', {v}, true);
   await scriviCassetto(v, file);
-  await L.cambia(x => { x.pronta = v; });
+  await L.cambia(x => { x.pronta = v; x.prontaDa = Date.now(); });
   await pulisci();
-  return esito('pronta la versione ' + v, {pronta: v});
-});
+  return esito('pronta la versione ' + v, {pronta: v, v}, true);
+}
 /* Come controlla, ma al massimo una volta ogni «ritmo» ms (contando anche i controlli fatti da altri). */
-L.controllaSeDovuto = async ritmo => ((Date.now() - (await L.stato()).controllo) < ritmo ? null : L.controlla());
+L.controllaSeDovuto = async (ritmo, chi) => ((Date.now() - (await L.stato()).controllo) < ritmo ? null : L.controlla(chi));
 
 /* Mette in uso il pacchetto pronto. soloSeLibero: se c'è un lavoro in corso non aspetta e lascia tutto com'è (→ null). */
 L.attivaPronta = soloSeLibero => conLucchetto(async () => {
   const s = await L.stato();
   if (!s.pronta || s.pronta <= s.versione) return s;
   if (!await L.cassettoIntero(s.pronta)) return L.cambia(x => { x.pronta = 0; });
-  const n = await L.cambia(x => { x.versione = x.pronta; x.pronta = 0; });
+  const n = await L.cambia(x => { x.prima = x.versione; x.versione = x.pronta; x.pronta = 0; x.attivata = Date.now(); });
   await pulisci();
   return n;
-}, soloSeLibero);
+}, {libero: !!soloSeLibero});
 /* QR con chiave o gist diversi: via stato e cassetti del catalogo di prima. */
 L.azzera = () => conLucchetto(async () => {
-  await L.cambia(s => { s.versione = 0; s.pronta = 0; s.controllo = 0; });
+  await L.cambia(s => { s.versione = 0; s.pronta = 0; s.prima = 0; s.controllo = 0; });
   for (const k of await G.caches.keys()) if (k.startsWith(L.PREFISSO)) await G.caches.delete(k);
 });
 /* Il cassetto in uso non c'è più (memoria svuotata dal sistema): si riparte da capo. */
-L.dimentica = () => L.cambia(s => { s.versione = 0; s.pronta = 0; s.controllo = 0; });
+L.dimentica = () => L.cambia(s => { s.versione = 0; s.pronta = 0; s.prima = 0; s.controllo = 0; });
 })(self);
