@@ -1,0 +1,11 @@
+{
+  "scope": "./",
+  "display": "standalone",
+  "lang": "it",
+  "dir": "ltr",
+  "background_color": "#182026",
+  "theme_color": "#182026",
+  "icons": [
+    {"src": "catalogo/sfoglia-icona.png", "sizes": "180x180", "type": "image/png", "purpose": "any"}
+  ]
+}

@@ -15,7 +15,7 @@
 'use strict';
 (function (G) {
 const L = G.Lettore = {};
-L.CODICE = '17/12 c';                  // versione di questo codice, si vede nel pannello
+L.CODICE = '17/12 d';                  // versione di questo codice, si vede nel pannello
 
 L.TENERE = /^(?:sfoglia\.html|sfoglia-icona\.png|catalogo\.json|immagini\.js|(?:foto|caratteri)\/[A-Za-z0-9][A-Za-z0-9._-]{0,120})$/;
 L.SERVONO = ['sfoglia.html', 'catalogo.json'];

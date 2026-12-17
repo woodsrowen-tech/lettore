@@ -87,7 +87,7 @@ const CSS = `
 :host{all:initial}
 .velo{position:fixed;inset:0;z-index:2147483000;background:rgba(10,14,18,.72);display:flex;align-items:center;justify-content:center;
  font:16px/1.4 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Helvetica,Arial,sans-serif;color:#F6F3EC;-webkit-text-size-adjust:100%}
-.carta{background:#182026;border:1px solid #2F3A42;border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.45);
+.carta{background:#182026;border:1px solid #2F3A42;border-radius:18px;
  width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto;padding:22px 24px 20px;box-sizing:border-box}
 h2{margin:0 0 14px;font-size:21px;font-weight:650}
 dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:7px 16px}
@@ -180,6 +180,9 @@ async function disegna() {
   riga('Controlli pagina', s.giro ? 'ultimo visto alle ' + ora(s.giro) : 'mai visti dal service worker', s.giro ? '' : 'no');
   try { const x = window.sfoglia && window.sfoglia.stato(); if (x) riga('Prodotti', String(x.prodotti)); } catch (e) {}
   riga('Lettore', 'codice ' + L.CODICE + ' · service worker ' + (navigator.serviceWorker && navigator.serviceWorker.controller ? 'attivo' : 'assente'));
+  // come la vede la pagina: con «con la barra» la pagina è uscita dall'app della Home (scope del manifest, 17/12)
+  const app = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  riga('Schermo', app ? 'app a tutto schermo' : 'con la barra del browser', app ? 'si' : 'no');
   try {
     if (navigator.locks && navigator.locks.query) {
       const q = await navigator.locks.query(), occ = (q.held || []).some(l => l.name === 'lettore-catalogo');

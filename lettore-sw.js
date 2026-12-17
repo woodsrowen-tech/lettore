@@ -14,7 +14,8 @@
      marchio in alto) e guardia, che aggiorna dalla pagina se il service worker non ci riesce. Su Safari un iPad con l'app della
      Home è rimasto fermo per ore con il gist già avanti (17/12): il primo pacchetto, scaricato dalla pagina, arrivava;
      gli altri, lasciati al service worker, no.
-   - Il codice del lettore (index.html, lettore.js, lettore-comune.js, lettore-pannello.js): prima la rete (5 s), poi la copia.
+   - Il codice del lettore (index.html, lettore.js, lettore-comune.js, lettore-pannello.js) e manifest.webmanifest: prima la
+     rete (5 s), poi la copia.
    - Il vecchio sfoglia-sw.js del catalogo prova a registrarsi in «catalogo/», ma su questo sito non esiste: niente. */
 'use strict';
 importScripts('lettore-comune.js');
@@ -22,7 +23,7 @@ const L = self.Lettore;
 const RITMO_MS = 90 * 1000;     // la pagina controlla ogni 120 s: ogni suo controllo guarda versione.txt
 const ATTESA_MS = 20 * 1000;    // quanto può aspettare un controllo della pagina mentre arriva un pacchetto nuovo
 const CODICE = 'lettore-codice';
-const FILE_CODICE = ['', 'lettore.js', 'lettore-comune.js', 'lettore-pannello.js'];   // '' = index.html
+const FILE_CODICE = ['', 'lettore.js', 'lettore-comune.js', 'lettore-pannello.js', 'manifest.webmanifest'];   // '' = index.html
 const AGGIUNTA = '<script defer src="../lettore-comune.js"></script><script defer src="../lettore-pannello.js"></script>';
 
 const vuoto = (stato, testo) => new Response(testo || '', {status: stato, headers: {'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store'}});

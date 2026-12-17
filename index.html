@@ -3,8 +3,13 @@
 <head>
 <meta charset="utf-8">
 <!-- Lettore di pacchetti cifrati. Solo codice: il contenuto arriva cifrato e si apre nel dispositivo con la chiave del QR
-     (dopo «#»: non va mai ai server). Nome e icona per la schermata Home vengono dal pacchetto (lettore.js, vesti). -->
+     (dopo «#»: non va mai ai server). Nome e icona per la schermata Home vengono dal pacchetto (lettore.js, vesti).
+     manifest.webmanifest: «scope» = questa cartella, così l'app della Home resta a tutto schermo anche nel catalogo
+     (catalogo/sfoglia.html). Senza manifest lo scope lo sceglie Safari da sé, e sull'iPad (iPadOS 17) il catalogo
+     si apriva con la barra di Safari (17/12). Niente «start_url» (vale l'indirizzo della pagina, con la chiave dopo «#»)
+     e niente nome (viene dal pacchetto). -->
 <meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<link rel="manifest" href="manifest.webmanifest">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Lettore">
